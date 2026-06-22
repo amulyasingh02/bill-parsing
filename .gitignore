@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDEs and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local/generated extraction artifacts
+results.json
+temp_page_*.png
+outputs/*
+!outputs/.gitkeep
+
+# Local model weights
+models/*
+!models/.gitkeep
+
+# Uploaded/private sample documents
+sample_bills/*
+!sample_bills/.gitkeep
+Accomodation/
+
+# Logs
+*.log
+logs/
+
+# Docker/local runtime
+*.pid
