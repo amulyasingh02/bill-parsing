@@ -1,0 +1,189 @@
+# End-to-End Plan: Government Bill Extraction API
+
+## Summary
+Build a private FastAPI service integrated with a government website. The API will accept uploaded accommodation/bill PDFs or images, run OCR locally with PaddleOCR, extract structured fields using a local vLLM-hosted LLM, validate the output with Pydantic, and return clean JSON. No external LLM APIs, no Ollama, and no document content leaves the controlled deployment environment.
+
+## Architecture
+- Website backend calls the API over a private/internal network.
+- FastAPI handles uploads, request validation, authentication, logging, and responses.
+- `pipeline/` owns the document extraction workflow: file handling, PDF rendering, OCR, LLM extraction, validation, confidence scoring.
+- vLLM runs as a separate local container exposing an OpenAI-compatible endpoint only inside the private Docker/Kubernetes network.
+- PaddleOCR runs inside the API container and is initialized once during application startup.
+- Temporary files are created per request and deleted after processing.
+
+## Project Structure
+```text
+bill-extractor-api/
+  app/
+    main.py
+
+    api/
+      routes.py
+      dependencies.py
+      health.py
+
+    core/
+      config.py
+      logging.py
+      security.py
+      errors.py
+
+    pipeline/
+      extractor.py
+      documents.py
+      pdf.py
+      ocr.py
+      llm.py
+      prompts.py
+      validation.py
+      confidence.py
+
+    schemas/
+      bill.py
+      api.py
+      errors.py
+
+    utils/
+      hashing.py
+      timing.py
+      json.py
+
+  tests/
+    test_api_extract.py
+    test_pipeline_extractor.py
+    test_pipeline_documents.py
+    test_pipeline_llm.py
+    test_schemas.py
+
+  sample_bills/
+  outputs/
+    .gitkeep
+  models/
+    .gitkeep
+
+  Dockerfile.api
+  docker-compose.yml
+  requirements.txt
+  pyproject.toml
+  .env.example
+  .gitignore
+  .dockerignore
+  README.md
+  .github/workflows/ci.yml
+```
+
+## API Interfaces
+- `GET /health`
+  - Returns API status, OCR readiness, vLLM connectivity, configured model name, and version.
+- `POST /v1/bills/extract`
+  - Accepts one uploaded file: PDF, JPG, JPEG, PNG, or JFIF.
+  - Returns extracted bill data, confidence score, request ID, processing metadata, and validation warnings.
+- `POST /v1/bills/extract-batch`
+  - Accepts multiple uploaded files.
+  - Returns one success or error object per file without failing the full batch.
+- Authentication:
+  - Use internal `X-API-Key` for v1.
+  - Keep the security layer isolated so gateway auth, mTLS, or SSO token validation can replace it later.
+
+## Pipeline Behavior
+- `documents.py`
+  - Validate extension, MIME type, size limit, and batch count.
+  - Store upload in a request-scoped temporary directory.
+  - Hash filename/content for logging without exposing sensitive names.
+- `pdf.py`
+  - Render each PDF page to image using PyMuPDF.
+  - Store page images only in temporary storage.
+- `ocr.py`
+  - Run PaddleOCR on each image.
+  - Sort OCR lines by page position.
+  - Return normalized text and OCR metadata.
+- `llm.py`
+  - Call private vLLM endpoint, for example `http://vllm:8000/v1/chat/completions`.
+  - Use deterministic settings: temperature `0`.
+  - Require JSON-only model output matching the bill schema.
+- `extractor.py`
+  - Orchestrate the full workflow.
+  - Handle short OCR text, invalid JSON, vLLM timeout, OCR failure, and unsupported files.
+- `validation.py`
+  - Validate extracted data with Pydantic.
+  - Validate GSTIN format.
+  - Preserve null for unavailable fields; do not invent values.
+- `confidence.py`
+  - Score result based on presence of key fields like vendor, GSTIN, date, amount, and invoice number.
+
+## Data Schema
+- Main bill fields:
+  - document type, expense category, vendor details, GST/PAN, invoice number, transaction/reference number, invoice date/time, address, customer details, payment details, currency, tax fields, total amount.
+- Nested details:
+  - `travel_details`
+  - `accommodation_details`
+  - `fuel_details`
+- Metadata:
+  - confidence score, validation warnings, OCR character count, processing duration, model name, request ID.
+- Error response:
+  - request ID, filename hash, error code, message, and stage: upload, OCR, LLM, validation, or system.
+
+## Logging And Audit
+- Use structured JSON logs to stdout.
+- Include request ID, endpoint, caller ID if provided, filename hash, file type, OCR character count, duration, status, and error stage.
+- Do not log uploaded files, full OCR text, API keys, or full extracted financial/person data.
+- Optional audit mode can write redacted request and response metadata to `outputs/audit/`.
+
+## Docker And Deployment
+- `Dockerfile.api`
+  - Build the FastAPI API image with PaddleOCR, PyMuPDF, Pillow, and app dependencies.
+  - Run with Uvicorn.
+- `docker-compose.yml`
+  - `api` service.
+  - `vllm` service with GPU access.
+  - Mount `./models` read-only into the vLLM container.
+  - Mount `./outputs` for optional audit/debug output.
+- Environment variables:
+  - `API_KEY`
+  - `VLLM_BASE_URL`
+  - `VLLM_MODEL_NAME`
+  - `MAX_FILE_SIZE_MB`
+  - `MAX_BATCH_SIZE`
+  - `LOG_LEVEL`
+  - `AUDIT_ENABLED`
+
+## GitHub Actions
+- On push and pull request:
+  - Install dependencies.
+  - Run `ruff check`.
+  - Run `pytest`.
+  - Build the API Docker image.
+  - Run a smoke test against the API with mocked vLLM.
+- CI must not require GPU, real model weights, or real government documents.
+- Do not upload sample bills, extracted results, or logs as public artifacts.
+
+## Test Plan
+- API tests:
+  - Health check.
+  - Single PDF extraction.
+  - Single image extraction.
+  - Batch extraction with mixed success and failure.
+  - Unsupported file type.
+  - Oversized file.
+  - Missing or invalid API key.
+- Pipeline tests:
+  - PDF rendering uses temp directories.
+  - OCR empty-result handling.
+  - vLLM valid JSON handling.
+  - vLLM invalid JSON handling.
+  - vLLM timeout/error handling.
+  - Pydantic schema validation.
+  - GST validation.
+  - Confidence scoring.
+- Local integration test:
+  - Run API + vLLM through Docker Compose.
+  - Process one real sample bill.
+  - Confirm valid JSON response and no temp files remain.
+
+## Assumptions
+- The service is private and consumed by a government website backend.
+- vLLM is the production local LLM serving method.
+- PaddleOCR remains the OCR engine.
+- The first deployment target is Docker Compose; Kubernetes can be added later without changing app code.
+- Model weights are approved and stored inside the controlled environment.
+- The existing notebook is only a reference; production code will live in normal Python modules.
