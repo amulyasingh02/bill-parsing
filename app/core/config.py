@@ -24,11 +24,13 @@ class Settings(BaseSettings):
     ocr_page_separator: str = "\n\n"
     llm_prompt_max_ocr_chars: int = 12000
 
+    prompt_containn_layout_text: bool = False
+
     vllm_base_url: str = "http://127.0.0.1:11434/v1"
     vllm_model_name: str = "qwen3:1.7b"
     vllm_timeout_seconds: float = 60.0
     vllm_temperature: float = 0.0
-    vllm_max_tokens: int = 4000
+    vllm_max_tokens: int = 15048
     vllm_health_timeout_seconds: float = 5.0
 
     supported_extensions: tuple[str, ...] = (

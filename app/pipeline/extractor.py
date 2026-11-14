@@ -51,7 +51,10 @@ async def extract_document(document: StoredDocument) -> ExtractionResult:
             filename_hash=document.filename_hash,
         )
 
-    prompt = build_bill_extraction_prompt(ocr_result.text)
+    prompt_input = ocr_result if hasattr(ocr_result, "layout_text") else ocr_result.text
+    prompt = build_bill_extraction_prompt(prompt_input)
+    print("Prompt sent to LLM:", prompt)  #
+
     raw_llm_output = await extract_bill_json(
         prompt,
         filename_hash=document.filename_hash,

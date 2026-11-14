@@ -31,6 +31,9 @@ def build_chat_completion_payload(prompt: str) -> dict[str, Any]:
         ],
         "temperature": settings.vllm_temperature,
         "max_tokens": settings.vllm_max_tokens,
+        "response_format": {
+    "type": "json_object"
+  }
     }
 
 
@@ -78,7 +81,7 @@ async def extract_bill_json(
     try:
         data = response.json()
         content = data["choices"][0]["message"]["content"]
-        print("vLLM response content:", content)  # Debugging line
+   
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise LlmError(
             "vLLM returned an invalid response shape.",

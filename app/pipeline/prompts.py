@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from app.core.config import settings
+from app.schemas.bill import BillData
 
 
 BILL_EXTRACTION_PROMPT_TEMPLATE = """
@@ -32,75 +36,42 @@ Rules:
 14. If multiple totals are present, use the final payable amount.
 15. Do not extract values from terms and conditions sections.
 
-Return this JSON schema exactly:
+Return JSON matching this schema exactly:
 
-{
-  "document_type": null,
-  "expense_category": null,
-  "vendor_name": null,
-  "vendor_gstin": null,
-  "vendor_pan": null,
-  "invoice_number": null,
-  "transaction_id": null,
-  "reference_number": null,
-  "invoice_date": null,
-  "invoice_time": null,
-  "vendor_address": null,
-  "vendor_city": null,
-  "vendor_state": null,
-  "vendor_pincode": null,
-  "place_of_supply": null,
-  "customer_name": null,
-  "customer_id": null,
-  "customer_gstin": null,
-  "payment_method": null,
-  "payment_reference": null,
-  "card_last_four_digits": null,
-  "currency": null,
-  "subtotal_amount": null,
-  "discount_amount": null,
-  "taxable_amount": null,
-  "cgst_amount": null,
-  "sgst_amount": null,
-  "igst_amount": null,
-  "cess_amount": null,
-  "total_tax_amount": null,
-  "total_amount": null,
-  "travel_details": {
-    "origin": null,
-    "destination": null,
-    "travel_date": null,
-    "vehicle_number": null,
-    "ticket_number": null,
-    "pnr_number": null
-  },
-  "accommodation_details": {
-    "hotel_name": null,
-    "check_in_date": null,
-    "check_out_date": null,
-    "room_number": null,
-    "number_of_nights": null
-  },
-  "fuel_details": {
-    "fuel_type": null,
-    "quantity": null,
-    "rate_per_unit": null,
-    "odometer_reading": null
-  },
-  "confidence_notes": [],
-  "raw_ocr_summary": null
-}
+{{BILL_JSON_SCHEMA}}
 
-OCR text:
+Plain OCR text:
 
 {{OCR_TEXT}}
+
+Positioned OCR text:
+
+{{LAYOUT_TEXT}}
 """.strip()
 
 
-def build_bill_extraction_prompt(ocr_text: str) -> str:
-    normalized_text = normalize_ocr_text_for_prompt(ocr_text)
+def build_bill_json_schema_prompt() -> str:
+    return json.dumps(BillData().model_dump(mode="json"), indent=2)
+
+
+def build_bill_extraction_prompt(ocr_input: Any) -> str:
+    ocr_text = getattr(ocr_input, "text", ocr_input)
+    layout_text = getattr(ocr_input, "layout_text", "")
+
+    normalized_text = normalize_ocr_text_for_prompt(str(ocr_text))
+    normalized_layout_text = normalize_ocr_text_for_prompt(str(layout_text))
     prompt_text = normalized_text[: settings.llm_prompt_max_ocr_chars]
-    return BILL_EXTRACTION_PROMPT_TEMPLATE.replace("{{OCR_TEXT}}", prompt_text)
+    prompt_layout_text = normalized_layout_text[: settings.llm_prompt_max_ocr_chars]
+    return (
+        BILL_EXTRACTION_PROMPT_TEMPLATE.replace(
+            "{{BILL_JSON_SCHEMA}}", build_bill_json_schema_prompt()
+        )
+        .replace("{{OCR_TEXT}}", prompt_text)
+        .replace(
+            "{{LAYOUT_TEXT}}",
+            (prompt_layout_text if settings.prompt_containn_layout_text else ""),
+        )
+    )
 
 
 def normalize_ocr_text_for_prompt(ocr_text: str) -> str:

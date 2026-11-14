@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
@@ -11,12 +11,26 @@ from app.core.errors import OcrError
 
 
 @dataclass(frozen=True)
+class OcrLine:
+    text: str
+    confidence: float
+    bbox: list[list[float]]
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+@dataclass(frozen=True)
 class OcrPageResult:
     page_number: int
     image_path: Path
     text: str
     line_count: int
     average_confidence: float | None = None
+    width: int | None = None
+    height: int | None = None
+    lines: list[OcrLine] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -31,6 +45,31 @@ class OcrResult:
     @property
     def total_line_count(self) -> int:
         return sum(page.line_count for page in self.pages)
+
+    @property
+    def layout_text(self) -> str:
+        page_blocks = []
+        for page in self.pages:
+            page_lines = []
+            if page.width is not None and page.height is not None:
+                page_lines.append(
+                    f"PAGE {page.page_number} size={page.width}x{page.height}"
+                )
+
+            line_blocks = [
+                (
+                    f"[p={page.page_number} y={line.y:.3f} x={line.x:.3f} "
+                    f"w={line.w:.3f} h={line.h:.3f} conf={line.confidence:.3f}] "
+                    f"{line.text}"
+                )
+                for line in page.lines
+                if line.text.strip()
+            ]
+            page_lines.extend(line_blocks)
+            if page_lines:
+                page_blocks.append("\n".join(page_lines))
+
+        return settings.ocr_page_separator.join(page_blocks).strip()
 
 
 _ocr_engine = None
@@ -92,6 +131,8 @@ def extract_text_from_image(
         )
 
     try:
+        with Image.open(source_path) as image:
+            image_width, image_height = image.size
         result = get_ocr_engine().ocr(str(source_path), cls=True)
     except Exception as exc:
         raise OcrError(
@@ -101,6 +142,7 @@ def extract_text_from_image(
         ) from exc
 
     lines = []
+    ocr_lines = []
     confidences = []
     if result:
         for page in result:
@@ -114,13 +156,22 @@ def extract_text_from_image(
                     confidence = item[1][1]
                     x_coordinate = bbox[0][0]
                     y_coordinate = bbox[0][1]
-                    lines.append((y_coordinate, x_coordinate, text))
+                    ocr_line = build_ocr_line(
+                        text=text,
+                        confidence=float(confidence),
+                        bbox=bbox,
+                        image_width=image_width,
+                        image_height=image_height,
+                    )
+                    lines.append((y_coordinate, x_coordinate, text, ocr_line))
+                    ocr_lines.append(ocr_line)
                     confidences.append(float(confidence))
                 except (IndexError, TypeError, ValueError):
                     continue
 
     lines.sort(key=lambda line: (line[0], line[1]))
-    page_text = "\n".join(text for _, _, text in lines).strip()
+    ocr_lines = [line for _, _, _, line in lines]
+    page_text = "\n".join(text for _, _, text, _ in lines).strip()
     average_confidence = None
     if confidences:
         average_confidence = round(sum(confidences) / len(confidences), 4)
@@ -131,6 +182,41 @@ def extract_text_from_image(
         text=page_text,
         line_count=len(lines),
         average_confidence=average_confidence,
+        width=image_width,
+        height=image_height,
+        lines=ocr_lines,
+    )
+
+
+def build_ocr_line(
+    bbox: list[list[float]],
+    text: str,
+    confidence: float,
+    *,
+    page_number: int | None = None,
+    image_width: int,
+    image_height: int,
+) -> OcrLine:
+    del page_number
+
+    x_values = [point[0] for point in bbox]
+    y_values = [point[1] for point in bbox]
+    min_x = min(x_values)
+    max_x = max(x_values)
+    min_y = min(y_values)
+    max_y = max(y_values)
+
+    width = max(image_width, 1)
+    height = max(image_height, 1)
+
+    return OcrLine(
+        text=text,
+        confidence=confidence,
+        bbox=bbox,
+        x=min_x / width,
+        y=min_y / height,
+        w=(max_x - min_x) / width,
+        h=(max_y - min_y) / height,
     )
 
 
